@@ -98,6 +98,38 @@ def build_tree(
     )
 
 
+def edge_logits_to_logprobs(edge_logits: np.ndarray) -> np.ndarray:
+    """Log-softmax over the last axis, in float64.
+
+    The DFlash2 selector returns raw logits shaped
+    [steps, prev_slot, cur_slot]; each predecessor row is normalized
+    separately. Doing this in float64 keeps cumulative sums stable, so exact
+    ties only come from genuinely equal scores.
+    """
+    x = np.asarray(edge_logits, dtype=np.float64)
+    x = x - x.max(axis=-1, keepdims=True)
+    return x - np.log(np.exp(x).sum(axis=-1, keepdims=True))
+
+
+def build_tree_from_logits(
+    candidate_ids: np.ndarray,
+    edge_logits: np.ndarray,
+    num_nodes: int = 16,
+    anchor_token_id: int = -1,
+) -> DraftTree:
+    """build_tree() on raw selector logits (log-softmax applied here).
+
+    Exact-tie rule (agreed with the fixture author): ascending
+    (depth, child_slot, parent_row).
+    """
+    return build_tree(
+        candidate_ids,
+        edge_logits_to_logprobs(edge_logits),
+        num_nodes=num_nodes,
+        anchor_token_id=anchor_token_id,
+    )
+
+
 def chain_tree(
     candidate_ids: np.ndarray,
     edge_logprobs: np.ndarray,

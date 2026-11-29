@@ -135,3 +135,48 @@ def test_anchor_only():
 def test_bad_shape_rejected():
     with pytest.raises(ValueError):
         build_tree(np.zeros((3, 2)), np.zeros((3, 3, 2)))
+
+
+# ---- raw-logit entry point and the agreed tie-break contract ----
+
+from tree_builder import build_tree_from_logits, edge_logits_to_logprobs  # noqa: E402
+
+
+def test_logits_to_logprobs_normalizes_each_predecessor_row():
+    rng = np.random.default_rng(5)
+    logits = rng.normal(size=(15, 16, 16)) * 3
+    lp = edge_logits_to_logprobs(logits)
+    np.testing.assert_allclose(np.exp(lp).sum(-1), 1.0, atol=1e-12)
+
+
+def test_logits_shift_invariance_per_predecessor_row():
+    rng = np.random.default_rng(6)
+    ids = rng.integers(0, 50_000, size=(15, 16))
+    logits = rng.normal(size=(15, 16, 16)) * 2
+    shifted = logits + rng.normal(size=(15, 16, 1)) * 5
+    a = build_tree_from_logits(ids, logits, num_nodes=16)
+    b = build_tree_from_logits(ids, shifted, num_nodes=16)
+    assert np.array_equal(a.parents, b.parents)
+    assert np.array_equal(a.token_ids, b.token_ids)
+
+
+def test_real_shape_gives_16_rows():
+    rng = np.random.default_rng(7)
+    ids = rng.integers(0, 50_000, size=(15, 16))
+    tree = build_tree_from_logits(ids, rng.normal(size=(15, 16, 16)), 16)
+    assert len(tree) == 16 and tree.depths.max() <= 15
+
+
+def test_exact_tie_contract_depth_slot_parent():
+    # two uniform two-candidate steps, five rows including the anchor.
+    # Ties break on ascending (depth, child_slot, parent_row), so the last
+    # selected path is (1, 0): parent = depth-1 slot 1, child slot 0.
+    ids = np.arange(4).reshape(2, 2)
+    tree = build_tree_from_logits(ids, np.zeros((2, 2, 2)), num_nodes=5)
+    assert len(tree) == 5
+    assert list(tree.depths) == [0, 1, 1, 2, 2]
+    last = 4
+    assert tree.cand_index[last] == 0
+    assert tree.cand_index[tree.parents[last]] == 1
+    # the other depth-2 row is the slot-0 child of the slot-0 parent
+    assert tree.cand_index[3] == 0 and tree.cand_index[tree.parents[3]] == 0
